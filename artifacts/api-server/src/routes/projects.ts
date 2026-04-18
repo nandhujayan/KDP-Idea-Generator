@@ -1,14 +1,12 @@
 import { Router } from "express";
 import { db, projectsTable } from "@workspace/db";
-import { eq, desc, sum, count } from "drizzle-orm";
+import { eq, desc } from "drizzle-orm";
 import {
   CreateProjectBody,
   UpdateProjectBody,
   GetProjectParams,
   UpdateProjectParams,
   DeleteProjectParams,
-  ExportProjectParams,
-  ExportProjectQueryParams,
 } from "@workspace/api-zod";
 
 const router = Router();
@@ -21,9 +19,7 @@ router.get("/projects/stats", async (req, res) => {
     const inProgressProjects = projects.filter((p) => p.step !== "export").length;
     let totalWords = 0;
     for (const p of projects) {
-      if (p.story) {
-        totalWords += p.story.split(/\s+/).filter(Boolean).length;
-      }
+      if (p.story) totalWords += p.story.split(/\s+/).filter(Boolean).length;
     }
     res.json({ totalProjects, completedProjects, inProgressProjects, totalWords });
   } catch (err) {
@@ -34,10 +30,7 @@ router.get("/projects/stats", async (req, res) => {
 
 router.get("/projects", async (req, res) => {
   try {
-    const projects = await db
-      .select()
-      .from(projectsTable)
-      .orderBy(desc(projectsTable.createdAt));
+    const projects = await db.select().from(projectsTable).orderBy(desc(projectsTable.createdAt));
     res.json(
       projects.map((p) => ({
         ...p,
@@ -51,7 +44,7 @@ router.get("/projects", async (req, res) => {
   }
 });
 
-router.post("/projects", async (req, res) => {
+router.post("/project/create", async (req, res) => {
   const parsed = CreateProjectBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid request body" });
@@ -73,33 +66,26 @@ router.post("/projects", async (req, res) => {
   }
 });
 
-router.get("/projects/:id", async (req, res) => {
+router.get("/project/:id", async (req, res) => {
   const parsed = GetProjectParams.safeParse({ id: Number(req.params.id) });
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid project ID" });
     return;
   }
   try {
-    const [project] = await db
-      .select()
-      .from(projectsTable)
-      .where(eq(projectsTable.id, parsed.data.id));
+    const [project] = await db.select().from(projectsTable).where(eq(projectsTable.id, parsed.data.id));
     if (!project) {
       res.status(404).json({ error: "Project not found" });
       return;
     }
-    res.json({
-      ...project,
-      createdAt: project.createdAt.toISOString(),
-      updatedAt: project.updatedAt.toISOString(),
-    });
+    res.json({ ...project, createdAt: project.createdAt.toISOString(), updatedAt: project.updatedAt.toISOString() });
   } catch (err) {
     req.log.error(err);
     res.status(500).json({ error: "Internal server error" });
   }
 });
 
-router.patch("/projects/:id", async (req, res) => {
+router.patch("/project/:id", async (req, res) => {
   const paramsParsed = UpdateProjectParams.safeParse({ id: Number(req.params.id) });
   if (!paramsParsed.success) {
     res.status(400).json({ error: "Invalid project ID" });
@@ -136,18 +122,14 @@ router.patch("/projects/:id", async (req, res) => {
       res.status(404).json({ error: "Project not found" });
       return;
     }
-    res.json({
-      ...updated,
-      createdAt: updated.createdAt.toISOString(),
-      updatedAt: updated.updatedAt.toISOString(),
-    });
+    res.json({ ...updated, createdAt: updated.createdAt.toISOString(), updatedAt: updated.updatedAt.toISOString() });
   } catch (err) {
     req.log.error(err);
     res.status(500).json({ error: "Internal server error" });
   }
 });
 
-router.delete("/projects/:id", async (req, res) => {
+router.delete("/project/:id", async (req, res) => {
   const parsed = DeleteProjectParams.safeParse({ id: Number(req.params.id) });
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid project ID" });
@@ -156,85 +138,6 @@ router.delete("/projects/:id", async (req, res) => {
   try {
     await db.delete(projectsTable).where(eq(projectsTable.id, parsed.data.id));
     res.status(204).send();
-  } catch (err) {
-    req.log.error(err);
-    res.status(500).json({ error: "Internal server error" });
-  }
-});
-
-router.get("/projects/:id/export", async (req, res) => {
-  const paramsParsed = ExportProjectParams.safeParse({ id: Number(req.params.id) });
-  if (!paramsParsed.success) {
-    res.status(400).json({ error: "Invalid project ID" });
-    return;
-  }
-  const queryParsed = ExportProjectQueryParams.safeParse(req.query);
-  const format = queryParsed.success ? (queryParsed.data.format ?? "markdown") : "markdown";
-
-  try {
-    const [project] = await db
-      .select()
-      .from(projectsTable)
-      .where(eq(projectsTable.id, paramsParsed.data.id));
-    if (!project) {
-      res.status(404).json({ error: "Project not found" });
-      return;
-    }
-
-    let chapters: Array<{ number: number; title: string; summary: string; keyEvents: string[]; wordCountTarget: number }> = [];
-    try {
-      if (project.chapters) chapters = JSON.parse(project.chapters);
-    } catch {}
-
-    let content = "";
-    const title = project.title ?? "Untitled Book";
-    const subtitle = project.subtitle ?? "";
-
-    if (format === "markdown") {
-      content = `# ${title}\n`;
-      if (subtitle) content += `### ${subtitle}\n`;
-      content += `\n---\n\n`;
-      if (project.description) content += `## Description\n\n${project.description}\n\n`;
-      if (project.keywords) content += `## Keywords\n\n${project.keywords}\n\n`;
-      if (project.story) content += `## Story\n\n${project.story}\n\n`;
-      if (chapters.length > 0) {
-        content += `## Chapter Breakdown\n\n`;
-        for (const ch of chapters) {
-          content += `### Chapter ${ch.number}: ${ch.title}\n\n`;
-          content += `${ch.summary}\n\n`;
-          if (ch.keyEvents?.length > 0) {
-            content += `**Key Events:**\n`;
-            for (const e of ch.keyEvents) content += `- ${e}\n`;
-            content += "\n";
-          }
-          content += `*Target word count: ${ch.wordCountTarget}*\n\n`;
-        }
-      }
-    } else {
-      content = `${title}\n`;
-      if (subtitle) content += `${subtitle}\n`;
-      content += `\n${"=".repeat(40)}\n\n`;
-      if (project.description) content += `DESCRIPTION\n\n${project.description}\n\n`;
-      if (project.keywords) content += `KEYWORDS\n\n${project.keywords}\n\n`;
-      if (project.story) content += `STORY\n\n${project.story}\n\n`;
-      if (chapters.length > 0) {
-        content += `CHAPTER BREAKDOWN\n\n`;
-        for (const ch of chapters) {
-          content += `Chapter ${ch.number}: ${ch.title}\n`;
-          content += `${ch.summary}\n\n`;
-          if (ch.keyEvents?.length > 0) {
-            content += `Key Events:\n`;
-            for (const e of ch.keyEvents) content += `- ${e}\n`;
-            content += "\n";
-          }
-          content += `Target word count: ${ch.wordCountTarget}\n\n`;
-        }
-      }
-    }
-
-    const ext = format === "markdown" ? "md" : "txt";
-    const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 30);
-    res.json({ content, format, filename: `${slug}.${ext}` });
   } catch (err) {
     req.log.error(err);
     res.status(500).json({ error: "Internal server error" });
