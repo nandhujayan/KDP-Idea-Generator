@@ -1,93 +1,121 @@
 import { Router } from "express";
-import { openai } from "@workspace/integrations-openai-ai-server";
-import { db, projectsTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
-import {
-  GenerateOutlinesBody,
-  GenerateStoryBody,
-  GenerateMetadataBody,
-  GenerateCoverConceptsBody,
-  GenerateChaptersBody,
-} from "@workspace/api-zod";
+import { generateJson, generateText } from "../ai/openai.js";
+import { projectService } from "../services/project.service.js";
 
 const router = Router();
 
+interface OutlineRaw {
+  id?: string;
+  title: string;
+  concept: string;
+  characters: string;
+  conflict: string;
+  ending: string;
+  summary?: string;
+  tone?: string;
+  genre?: string;
+  mainCharacter?: string;
+}
+
+interface ChapterRaw {
+  number?: number;
+  chapterNumber?: number;
+  title: string;
+  summary: string;
+  keyEvents?: string[];
+  wordCountTarget?: number;
+  wordTarget?: number;
+}
+
+interface CoverRaw {
+  id?: string;
+  style: string;
+  description?: string;
+  imagePrompt?: string;
+  prompt?: string;
+  colorPalette?: string;
+  palette?: string;
+  typography: string;
+}
+
 router.post("/generate/outlines", async (req, res) => {
-  const parsed = GenerateOutlinesBody.safeParse(req.body);
-  if (!parsed.success) { res.status(400).json({ error: "Invalid request body" }); return; }
-  const { idea, genre, projectId } = parsed.data;
-  try {
-    const prompt = `You are a creative book development assistant. Generate 3 distinct story outlines for a book.
+  const { idea, genre, projectId } = req.body as { idea?: string; genre?: string | null; projectId?: string | null };
+  if (!idea) { res.status(400).json({ error: "idea is required" }); return; }
+
+  const prompt = `You are a creative book development assistant. Generate 3 distinct story outlines for a book.
 
 Book Idea: "${idea}"
 ${genre ? `Genre: ${genre}` : ""}
 
 Return a JSON object with an "outlines" array of exactly 3 outlines. Each must have:
-- id: string (e.g. "outline-1")
-- title: compelling working title
-- summary: 2-3 sentence story overview
-- genre: specific genre/subgenre
-- tone: emotional tone (e.g. "dark and suspenseful")
-- mainCharacter: brief protagonist description
-- conflict: central conflict
+- title: compelling working title (string)
+- concept: 2-3 sentence story overview (string)
+- characters: protagonist description (string)
+- conflict: central conflict (string)
+- ending: resolution type (string)
+- genre: specific genre/subgenre (string)
+- tone: emotional tone, e.g. "dark and suspenseful" (string)
 
 Return ONLY valid JSON.`;
 
-    const response = await openai.chat.completions.create({
-      model: "gpt-5.2",
-      max_completion_tokens: 8192,
-      messages: [{ role: "user", content: prompt }],
-    });
-
-    const raw = response.choices[0]?.message?.content ?? "{}";
-    let data: { outlines: unknown[] };
-    try { data = JSON.parse(raw); }
-    catch { const m = raw.match(/\{[\s\S]*\}/); data = m ? JSON.parse(m[0]) : { outlines: [] }; }
+  try {
+    const data = await generateJson<{ outlines: OutlineRaw[] }>(prompt, { outlines: [] });
+    const outlines = (data.outlines ?? []).map((o, i) => ({
+      id: `outline-${i + 1}`,
+      title: o.title ?? "Untitled",
+      concept: o.concept ?? o.summary ?? "",
+      characters: o.characters ?? o.mainCharacter ?? "",
+      conflict: o.conflict ?? "",
+      ending: o.ending ?? "",
+      genre: o.genre ?? genre ?? "",
+      tone: o.tone ?? "",
+      summary: o.concept ?? o.summary ?? "",
+      mainCharacter: o.characters ?? o.mainCharacter ?? "",
+    }));
 
     if (projectId) {
-      await db.update(projectsTable).set({ outlines: JSON.stringify(data.outlines), step: "outlines", updatedAt: new Date() }).where(eq(projectsTable.id, projectId));
+      await projectService.upsertOutlines(projectId, outlines);
     }
-    res.json(data);
-  } catch (err) { req.log.error(err); res.status(500).json({ error: "Failed to generate outlines" }); }
+
+    res.json({ outlines });
+  } catch (err) {
+    req.log.error(err);
+    res.status(500).json({ error: "Failed to generate outlines" });
+  }
 });
 
 router.post("/generate/story", async (req, res) => {
-  const parsed = GenerateStoryBody.safeParse(req.body);
-  if (!parsed.success) { res.status(400).json({ error: "Invalid request body" }); return; }
-  const { outline, idea, projectId } = parsed.data;
-  try {
-    const prompt = `You are a professional novelist. Write a complete short story.
+  const { outline, idea, projectId } = req.body as { outline?: string; idea?: string; projectId?: string | null };
+  if (!outline || !idea) { res.status(400).json({ error: "outline and idea are required" }); return; }
+
+  const prompt = `You are a professional novelist. Write a complete short story.
 
 Original Idea: "${idea}"
 Story Outline: ${outline}
 
 Write a compelling story of 1,500-2,500 words. Include an engaging hook, well-developed characters, rising tension, a satisfying climax and resolution. Write in a literary style for Amazon KDP. Do NOT include a title.`;
 
-    const response = await openai.chat.completions.create({
-      model: "gpt-5.2",
-      max_completion_tokens: 8192,
-      messages: [{ role: "user", content: prompt }],
-    });
-
-    const story = response.choices[0]?.message?.content ?? "";
+  try {
+    const story = await generateText(prompt);
     const wordCount = story.split(/\s+/).filter(Boolean).length;
-
     if (projectId) {
-      await db.update(projectsTable).set({ story, selectedOutline: outline, step: "story", updatedAt: new Date() }).where(eq(projectsTable.id, projectId));
+      await projectService.upsertStory(projectId, story);
     }
     res.json({ story, wordCount });
-  } catch (err) { req.log.error(err); res.status(500).json({ error: "Failed to generate story" }); }
+  } catch (err) {
+    req.log.error(err);
+    res.status(500).json({ error: "Failed to generate story" });
+  }
 });
 
 router.post("/generate/metadata", async (req, res) => {
-  const parsed = GenerateMetadataBody.safeParse(req.body);
-  if (!parsed.success) { res.status(400).json({ error: "Invalid request body" }); return; }
-  const { idea, outline, genre, projectId } = parsed.data;
-  try {
-    const prompt = `You are an Amazon KDP publishing expert. Generate optimized metadata.
+  const { idea, outline, genre, projectId } = req.body as { idea?: string; outline?: string; genre?: string | null; projectId?: string | null };
+  if (!idea) { res.status(400).json({ error: "idea is required" }); return; }
+
+  const prompt = `You are an Amazon KDP publishing expert. Generate optimized metadata.
 
 Book Idea: "${idea}"
-Story Outline: ${outline}
+Story Outline: ${outline ?? idea}
 ${genre ? `Genre: ${genre}` : ""}
 
 Return JSON with:
@@ -98,106 +126,113 @@ Return JSON with:
 
 Return ONLY valid JSON.`;
 
-    const response = await openai.chat.completions.create({
-      model: "gpt-5.2",
-      max_completion_tokens: 8192,
-      messages: [{ role: "user", content: prompt }],
-    });
-
-    const raw = response.choices[0]?.message?.content ?? "{}";
-    let data: { titles: string[]; subtitle: string; keywords: string[]; description: string };
-    try { data = JSON.parse(raw); }
-    catch { const m = raw.match(/\{[\s\S]*\}/); data = m ? JSON.parse(m[0]) : { titles: [], subtitle: "", keywords: [], description: "" }; }
+  try {
+    const data = await generateJson<{ titles: string[]; subtitle: string; keywords: string[]; description: string }>(prompt, { titles: [], subtitle: "", keywords: [], description: "" });
 
     if (projectId) {
-      await db.update(projectsTable).set({
-        keywords: Array.isArray(data.keywords) ? data.keywords.join(", ") : data.keywords,
-        description: data.description, subtitle: data.subtitle, step: "metadata", updatedAt: new Date(),
-      }).where(eq(projectsTable.id, projectId));
+      await projectService.upsertMetadata(projectId, {
+        titles: data.titles ?? [],
+        subtitle: data.subtitle,
+        keywords: data.keywords ?? [],
+        description: data.description ?? "",
+        selectedTitle: data.titles?.[0],
+      });
     }
     res.json(data);
-  } catch (err) { req.log.error(err); res.status(500).json({ error: "Failed to generate metadata" }); }
+  } catch (err) {
+    req.log.error(err);
+    res.status(500).json({ error: "Failed to generate metadata" });
+  }
 });
 
 router.post("/generate/chapters", async (req, res) => {
-  const parsed = GenerateChaptersBody.safeParse(req.body);
-  if (!parsed.success) { res.status(400).json({ error: "Invalid request body" }); return; }
-  const { outline, idea, chapterCount, projectId } = parsed.data;
+  const { outline, idea, chapterCount, projectId } = req.body as { outline?: string; idea?: string; chapterCount?: number; projectId?: string | null };
+  if (!idea) { res.status(400).json({ error: "idea is required" }); return; }
   const numChapters = chapterCount ?? 10;
-  try {
-    const prompt = `You are a professional book editor. Create a detailed chapter breakdown.
+
+  const prompt = `You are a professional book editor. Create a detailed chapter breakdown.
 
 Book Idea: "${idea}"
-Story Outline: ${outline}
+Story Outline: ${outline ?? idea}
 Number of Chapters: ${numChapters}
 
 Return JSON with a "chapters" array of exactly ${numChapters} chapters. Each must have:
-- number: integer
+- number: integer (1-based)
 - title: evocative chapter title
 - summary: 2-3 sentence chapter summary
 - keyEvents: array of 3-5 key plot events (short strings)
 - wordCountTarget: integer (typically 2000-4000 for fiction)
 
-Ensure clear narrative arc: setup, rising action, climax, falling action, resolution.
-Return ONLY valid JSON.`;
+Ensure clear narrative arc. Return ONLY valid JSON.`;
 
-    const response = await openai.chat.completions.create({
-      model: "gpt-5.2",
-      max_completion_tokens: 8192,
-      messages: [{ role: "user", content: prompt }],
-    });
-
-    const raw = response.choices[0]?.message?.content ?? "{}";
-    let data: { chapters: unknown[] };
-    try { data = JSON.parse(raw); }
-    catch { const m = raw.match(/\{[\s\S]*\}/); data = m ? JSON.parse(m[0]) : { chapters: [] }; }
+  try {
+    const data = await generateJson<{ chapters: ChapterRaw[] }>(prompt, { chapters: [] });
+    const chapters = (data.chapters ?? []).map((c, i) => ({
+      number: c.number ?? c.chapterNumber ?? i + 1,
+      title: c.title ?? `Chapter ${i + 1}`,
+      summary: c.summary ?? "",
+      keyEvents: c.keyEvents ?? [],
+      wordCountTarget: c.wordCountTarget ?? c.wordTarget ?? 2500,
+    }));
 
     if (projectId) {
-      await db.update(projectsTable).set({ chapters: JSON.stringify(data.chapters), step: "chapters", updatedAt: new Date() }).where(eq(projectsTable.id, projectId));
+      await projectService.upsertChapters(projectId, chapters.map((c) => ({
+        chapterNumber: c.number,
+        title: c.title,
+        summary: c.summary,
+        keyEvents: c.keyEvents,
+        wordTarget: c.wordCountTarget,
+      })));
     }
-    res.json(data);
-  } catch (err) { req.log.error(err); res.status(500).json({ error: "Failed to generate chapters" }); }
+    res.json({ chapters });
+  } catch (err) {
+    req.log.error(err);
+    res.status(500).json({ error: "Failed to generate chapters" });
+  }
 });
 
 router.post("/generate/covers", async (req, res) => {
-  const parsed = GenerateCoverConceptsBody.safeParse(req.body);
-  if (!parsed.success) { res.status(400).json({ error: "Invalid request body" }); return; }
-  const { title, genre, outline, projectId } = parsed.data;
-  try {
-    const prompt = `You are a professional book cover designer. Generate 3 distinct cover design concepts.
+  const { title, genre, outline, projectId } = req.body as { title?: string; genre?: string | null; outline?: string; projectId?: string | null };
 
-Book Title: "${title}"
+  const prompt = `You are a professional book cover designer. Generate 3 distinct cover design concepts.
+
+Book Title: "${title ?? "Untitled"}"
 ${genre ? `Genre: ${genre}` : ""}
-Story Outline: ${outline}
+Story Outline: ${outline ?? ""}
 
 Return JSON with a "concepts" array of exactly 3 cover concepts. Each must have:
-- id: string (e.g. "cover-1")
 - style: design style name (e.g. "Minimalist", "Illustrated", "Photographic")
 - description: 2-3 sentence visual concept description
-- imagePrompt: detailed image generation prompt (visual scene, style, mood, colors — no text/typography)
+- imagePrompt: detailed image generation prompt (visual scene, style, mood — no text)
 - colorPalette: 3-4 specific color names
 - typography: font style recommendation
 
 Return ONLY valid JSON.`;
 
-    const response = await openai.chat.completions.create({
-      model: "gpt-5.2",
-      max_completion_tokens: 8192,
-      messages: [{ role: "user", content: prompt }],
-    });
-
-    const raw = response.choices[0]?.message?.content ?? "{}";
-    let data: { concepts: unknown[] };
-    try { data = JSON.parse(raw); }
-    catch { const m = raw.match(/\{[\s\S]*\}/); data = m ? JSON.parse(m[0]) : { concepts: [] }; }
+  try {
+    const data = await generateJson<{ concepts: CoverRaw[] }>(prompt, { concepts: [] });
+    const concepts = (data.concepts ?? []).map((c, i) => ({
+      id: `cover-${i + 1}`,
+      style: c.style ?? "Classic",
+      description: c.description ?? "",
+      imagePrompt: c.imagePrompt ?? c.prompt ?? "",
+      colorPalette: c.colorPalette ?? c.palette ?? "",
+      typography: c.typography ?? "",
+    }));
 
     if (projectId) {
-      const firstPrompt = Array.isArray(data.concepts) && data.concepts.length > 0
-        ? (data.concepts[0] as { imagePrompt?: string })?.imagePrompt : undefined;
-      await db.update(projectsTable).set({ coverPrompt: firstPrompt ?? null, step: "cover", updatedAt: new Date() }).where(eq(projectsTable.id, projectId));
+      await projectService.upsertCoverConcepts(projectId, concepts.map((c) => ({
+        style: c.style,
+        prompt: c.imagePrompt,
+        palette: c.colorPalette,
+        typography: c.typography,
+      })));
     }
-    res.json(data);
-  } catch (err) { req.log.error(err); res.status(500).json({ error: "Failed to generate cover concepts" }); }
+    res.json({ concepts });
+  } catch (err) {
+    req.log.error(err);
+    res.status(500).json({ error: "Failed to generate cover concepts" });
+  }
 });
 
 export default router;

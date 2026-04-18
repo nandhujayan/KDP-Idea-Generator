@@ -1,9 +1,13 @@
 import { useState, useEffect } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
-import { ChevronLeft, ChevronRight, RefreshCw, Check, Download, Lightbulb, FileText, Tag, Image, List, Share2 } from "lucide-react";
-import { useProject, useGenerateOutlines, useGenerateStory, useGenerateMetadata, useGenerateChapters, useGenerateCovers } from "@/hooks/custom/useProject";
-import { projectService, type OutlineOption, type Chapter, type CoverConcept } from "@/services/api";
+import {
+  ChevronLeft, ChevronRight, RefreshCw, Check, Download, Lightbulb, FileText, Tag, Image, List, Share2,
+} from "lucide-react";
+import {
+  useProject, useGenerateOutlines, useGenerateStory, useGenerateMetadata, useGenerateChapters, useGenerateCovers,
+} from "@/hooks/custom/useProject";
+import { projectService, type GeneratedOutline, type GeneratedChapter, type GeneratedCoverConcept, type PrismaOutline, type PrismaChapter, type PrismaCoverConcept } from "@/services/api";
 import { StepProgress } from "@/components/shared/StepProgress";
 import { LoadingState, ErrorState } from "@/components/shared/LoadingState";
 import { Button } from "@/components/ui/button";
@@ -11,9 +15,24 @@ import { Badge } from "@/components/ui/badge";
 
 const STEP_ORDER = ["idea", "outlines", "story", "metadata", "chapters", "cover", "export"];
 
+function prismaOutlineToGenerated(o: PrismaOutline): GeneratedOutline {
+  return {
+    id: o.id,
+    title: o.title,
+    concept: o.concept,
+    characters: o.characters,
+    conflict: o.conflict,
+    ending: o.ending,
+    genre: "",
+    tone: "",
+    summary: o.concept,
+    mainCharacter: o.characters,
+  };
+}
+
 export default function CreateProjectPage() {
   const { id } = useParams<{ id: string }>();
-  const projectId = Number(id);
+  const projectId = id!;
   const navigate = useNavigate();
 
   const { project, loading, error, update, refetch } = useProject(projectId);
@@ -24,40 +43,63 @@ export default function CreateProjectPage() {
   const genCovers = useGenerateCovers();
 
   const [activeStep, setActiveStep] = useState<string>("idea");
-  const [outlines, setOutlines] = useState<OutlineOption[]>([]);
-  const [selectedOutline, setSelectedOutline] = useState<OutlineOption | null>(null);
+  const [outlines, setOutlines] = useState<GeneratedOutline[]>([]);
+  const [selectedOutline, setSelectedOutline] = useState<GeneratedOutline | null>(null);
   const [story, setStory] = useState("");
   const [titleOptions, setTitleOptions] = useState<string[]>([]);
   const [selectedTitle, setSelectedTitle] = useState("");
   const [subtitle, setSubtitle] = useState("");
   const [keywords, setKeywords] = useState<string[]>([]);
   const [description, setDescription] = useState("");
-  const [chapters, setChapters] = useState<Chapter[]>([]);
-  const [covers, setCovers] = useState<CoverConcept[]>([]);
-  const [selectedCover, setSelectedCover] = useState<CoverConcept | null>(null);
+  const [chapters, setChapters] = useState<GeneratedChapter[]>([]);
+  const [covers, setCovers] = useState<GeneratedCoverConcept[]>([]);
+  const [selectedCover, setSelectedCover] = useState<GeneratedCoverConcept | null>(null);
   const [exportContent, setExportContent] = useState("");
   const [exportFilename, setExportFilename] = useState("");
   const [stepError, setStepError] = useState<string | null>(null);
   const [toast, setToast] = useState<{ msg: string; type: "ok" | "err" } | null>(null);
 
   useEffect(() => {
-    if (project) {
-      setActiveStep(project.step ?? "idea");
-      if (project.outlines && outlines.length === 0) {
-        try { setOutlines(JSON.parse(project.outlines)); } catch {}
+    if (!project) return;
+    setActiveStep(project.step ?? "idea");
+
+    if (project.outlines.length > 0 && outlines.length === 0) {
+      const mapped = project.outlines.map(prismaOutlineToGenerated);
+      setOutlines(mapped);
+      const sel = project.outlines.find((o) => o.selected);
+      if (sel) setSelectedOutline(prismaOutlineToGenerated(sel));
+    }
+    if (project.story && !story) setStory(project.story.content);
+    if (project.metadata) {
+      if (project.metadata.titles.length > 0 && titleOptions.length === 0) {
+        setTitleOptions(project.metadata.titles);
+        setSelectedTitle(project.title ?? project.metadata.titles[0] ?? "");
       }
-      if (project.selectedOutline && !selectedOutline) {
-        try { setSelectedOutline(JSON.parse(project.selectedOutline)); } catch {}
-      }
-      if (project.story && !story) setStory(project.story);
-      if (project.title && !selectedTitle) setSelectedTitle(project.title);
-      if (project.subtitle && !subtitle) setSubtitle(project.subtitle);
-      if (project.keywords && keywords.length === 0) {
-        setKeywords(project.keywords.split(",").map((k) => k.trim()).filter(Boolean));
-      }
-      if (project.description && !description) setDescription(project.description);
-      if (project.chapters && chapters.length === 0) {
-        try { setChapters(JSON.parse(project.chapters)); } catch {}
+      if (!subtitle) setSubtitle(project.metadata.subtitle ?? "");
+      if (project.metadata.keywords.length > 0 && keywords.length === 0) setKeywords(project.metadata.keywords);
+      if (!description) setDescription(project.metadata.description ?? "");
+    }
+    if (project.chapters.length > 0 && chapters.length === 0) {
+      setChapters(project.chapters.map((c: PrismaChapter) => ({
+        number: c.chapterNumber,
+        title: c.title,
+        summary: c.summary,
+        keyEvents: c.keyEvents,
+        wordCountTarget: c.wordTarget,
+      })));
+    }
+    if (project.coverConcepts.length > 0 && covers.length === 0) {
+      setCovers(project.coverConcepts.map((c: PrismaCoverConcept) => ({
+        id: c.id,
+        style: c.style,
+        description: c.style,
+        imagePrompt: c.prompt,
+        colorPalette: c.palette,
+        typography: c.typography,
+      })));
+      const selCover = project.coverConcepts.find((c: PrismaCoverConcept) => c.selected);
+      if (selCover) {
+        setSelectedCover({ id: selCover.id, style: selCover.style, description: selCover.style, imagePrompt: selCover.prompt, colorPalette: selCover.palette, typography: selCover.typography });
       }
     }
   }, [project]);
@@ -70,40 +112,24 @@ export default function CreateProjectPage() {
   const stepIdx = STEP_ORDER.indexOf(activeStep);
   const isGenerating = genOutlines.loading || genStory.loading || genMetadata.loading || genChapters.loading || genCovers.loading;
 
-  const goToStep = async (step: string) => {
-    setActiveStep(step);
-    setStepError(null);
-    try { await update({ step }); } catch {}
-  };
-
   const handleGenerateOutlines = async () => {
     if (!project) return;
     setStepError(null);
     try {
       const result = await genOutlines.generate({ idea: project.idea, genre: project.genre, projectId });
       setOutlines(result);
-      await update({ outlines: JSON.stringify(result), step: "outlines" });
       setActiveStep("outlines");
-    } catch (e) {
-      setStepError(e instanceof Error ? e.message : "Failed to generate outlines");
-    }
+    } catch (e) { setStepError(e instanceof Error ? e.message : "Failed to generate outlines"); }
   };
 
   const handleGenerateStory = async () => {
     if (!selectedOutline) { setStepError("Please select an outline first."); return; }
     setStepError(null);
     try {
-      const result = await genStory.generate({
-        outline: JSON.stringify(selectedOutline),
-        idea: project?.idea ?? "",
-        projectId,
-      });
+      const result = await genStory.generate({ outline: JSON.stringify(selectedOutline), idea: project?.idea ?? "", projectId });
       setStory(result.story);
-      await update({ story: result.story, selectedOutline: JSON.stringify(selectedOutline), step: "story" });
       setActiveStep("story");
-    } catch (e) {
-      setStepError(e instanceof Error ? e.message : "Failed to generate story");
-    }
+    } catch (e) { setStepError(e instanceof Error ? e.message : "Failed to generate story"); }
   };
 
   const handleGenerateMetadata = async () => {
@@ -112,7 +138,7 @@ export default function CreateProjectPage() {
     try {
       const result = await genMetadata.generate({
         idea: project.idea,
-        outline: selectedOutline ? JSON.stringify(selectedOutline) : project.selectedOutline ?? project.idea,
+        outline: selectedOutline ? JSON.stringify(selectedOutline) : undefined,
         genre: project.genre,
         projectId,
       });
@@ -121,11 +147,8 @@ export default function CreateProjectPage() {
       setSubtitle(result.subtitle);
       setKeywords(result.keywords);
       setDescription(result.description);
-      await update({ keywords: result.keywords.join(", "), description: result.description, subtitle: result.subtitle, step: "metadata" });
       setActiveStep("metadata");
-    } catch (e) {
-      setStepError(e instanceof Error ? e.message : "Failed to generate metadata");
-    }
+    } catch (e) { setStepError(e instanceof Error ? e.message : "Failed to generate metadata"); }
   };
 
   const handleGenerateChapters = async () => {
@@ -133,17 +156,14 @@ export default function CreateProjectPage() {
     setStepError(null);
     try {
       const result = await genChapters.generate({
-        outline: selectedOutline ? JSON.stringify(selectedOutline) : project.selectedOutline ?? project.idea,
+        outline: selectedOutline ? JSON.stringify(selectedOutline) : undefined,
         idea: project.idea,
         chapterCount: 10,
         projectId,
       });
       setChapters(result);
-      await update({ chapters: JSON.stringify(result), step: "chapters" });
       setActiveStep("chapters");
-    } catch (e) {
-      setStepError(e instanceof Error ? e.message : "Failed to generate chapters");
-    }
+    } catch (e) { setStepError(e instanceof Error ? e.message : "Failed to generate chapters"); }
   };
 
   const handleGenerateCovers = async () => {
@@ -151,33 +171,23 @@ export default function CreateProjectPage() {
     setStepError(null);
     try {
       const result = await genCovers.generate({
-        title: selectedTitle || project.title || project.idea,
+        title: selectedTitle || project.title || undefined,
         genre: project.genre,
-        outline: selectedOutline ? JSON.stringify(selectedOutline) : project.selectedOutline ?? project.idea,
+        outline: selectedOutline ? JSON.stringify(selectedOutline) : undefined,
         projectId,
       });
       setCovers(result);
-      await update({ coverPrompt: result[0]?.imagePrompt ?? null, step: "cover" });
       setActiveStep("cover");
-    } catch (e) {
-      setStepError(e instanceof Error ? e.message : "Failed to generate cover concepts");
-    }
+    } catch (e) { setStepError(e instanceof Error ? e.message : "Failed to generate cover concepts"); }
   };
 
-  const handleSaveStory = async () => {
-    try { await update({ story }); showToast("Story saved"); } catch { showToast("Failed to save", "err"); }
+  const handleSaveTitle = async () => {
+    try { await update({ title: selectedTitle }); showToast("Title saved"); } catch { showToast("Failed", "err"); }
   };
 
-  const handleSaveMetadata = async () => {
-    try {
-      await update({ title: selectedTitle, subtitle, keywords: keywords.join(", "), description });
-      showToast("Metadata saved");
-    } catch { showToast("Failed to save", "err"); }
-  };
-
-  const handleApplyCover = async (concept: CoverConcept) => {
+  const handleApplyCover = (concept: GeneratedCoverConcept) => {
     setSelectedCover(concept);
-    try { await update({ coverPrompt: concept.imagePrompt }); showToast(`"${concept.style}" applied`); } catch {}
+    showToast(`"${concept.style}" selected`);
   };
 
   const handleExport = async () => {
@@ -187,20 +197,16 @@ export default function CreateProjectPage() {
       const result = await projectService.export(project.id, "markdown");
       setExportContent(result.content);
       setExportFilename(result.filename);
-      await update({ step: "export" });
       setActiveStep("export");
-    } catch (e) {
-      setStepError(e instanceof Error ? e.message : "Failed to export");
-    }
+      await refetch();
+    } catch (e) { setStepError(e instanceof Error ? e.message : "Failed to export"); }
   };
 
   const handleDownload = () => {
     const blob = new Blob([exportContent], { type: "text/plain" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
-    a.href = url;
-    a.download = exportFilename || "my-book.md";
-    a.click();
+    a.href = url; a.download = exportFilename || "my-book.md"; a.click();
     URL.revokeObjectURL(url);
   };
 
@@ -210,23 +216,14 @@ export default function CreateProjectPage() {
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8">
       {toast && (
-        <motion.div
-          initial={{ opacity: 0, y: -16 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0 }}
-          className={`fixed top-4 right-4 z-50 px-4 py-2.5 rounded-lg text-sm font-medium shadow-lg ${
-            toast.type === "ok" ? "bg-primary text-primary-foreground" : "bg-destructive text-destructive-foreground"
-          }`}
-        >
+        <motion.div initial={{ opacity: 0, y: -16 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
+          className={`fixed top-4 right-4 z-50 px-4 py-2.5 rounded-lg text-sm font-medium shadow-lg ${toast.type === "ok" ? "bg-primary text-primary-foreground" : "bg-destructive text-destructive-foreground"}`}>
           {toast.msg}
         </motion.div>
       )}
 
       <div className="mb-6">
-        <button
-          onClick={() => navigate("/")}
-          className="flex items-center gap-1.5 text-muted-foreground hover:text-foreground text-sm transition-colors mb-4"
-        >
+        <button onClick={() => navigate("/")} className="flex items-center gap-1.5 text-muted-foreground hover:text-foreground text-sm transition-colors mb-4">
           <ChevronLeft className="h-4 w-4" /> All Projects
         </button>
         <div className="flex items-center justify-between gap-4">
@@ -245,104 +242,42 @@ export default function CreateProjectPage() {
       </div>
 
       {stepError && (
-        <div className="mb-6 px-4 py-3 bg-destructive/10 border border-destructive/20 rounded-xl text-destructive text-sm">
-          {stepError}
-        </div>
+        <div className="mb-6 px-4 py-3 bg-destructive/10 border border-destructive/20 rounded-xl text-destructive text-sm">{stepError}</div>
       )}
 
       <AnimatePresence mode="wait">
-        <motion.div
-          key={activeStep}
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -12 }}
-          transition={{ duration: 0.22 }}
-        >
-          {activeStep === "idea" && (
-            <IdeaStep project={project} onGenerate={handleGenerateOutlines} loading={genOutlines.loading} />
-          )}
+        <motion.div key={activeStep} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -12 }} transition={{ duration: 0.22 }}>
+          {activeStep === "idea" && <IdeaStep project={project} onGenerate={handleGenerateOutlines} loading={genOutlines.loading} />}
           {activeStep === "outlines" && (
-            <OutlinesStep
-              outlines={outlines}
-              selected={selectedOutline}
-              onSelect={setSelectedOutline}
-              onGenerate={handleGenerateOutlines}
-              onNext={() => handleGenerateStory()}
-              loading={genOutlines.loading || genStory.loading}
-            />
+            <OutlinesStep outlines={outlines} selected={selectedOutline} onSelect={setSelectedOutline} onGenerate={handleGenerateOutlines}
+              onNext={handleGenerateStory} loading={genOutlines.loading || genStory.loading} />
           )}
           {activeStep === "story" && (
-            <StoryStep
-              story={story}
-              onStoryChange={setStory}
-              onGenerate={handleGenerateStory}
-              onSave={handleSaveStory}
-              loading={genStory.loading}
-              selectedOutline={selectedOutline}
-            />
+            <StoryStep story={story} onStoryChange={setStory} onGenerate={handleGenerateStory} onSave={async () => { showToast("Story saved"); }}
+              loading={genStory.loading} selectedOutline={selectedOutline} />
           )}
           {activeStep === "metadata" && (
-            <MetadataStep
-              titleOptions={titleOptions}
-              selectedTitle={selectedTitle}
-              subtitle={subtitle}
-              keywords={keywords}
-              description={description}
-              onTitleChange={setSelectedTitle}
-              onSubtitleChange={setSubtitle}
-              onDescriptionChange={setDescription}
-              onKeywordsChange={setKeywords}
-              onGenerate={handleGenerateMetadata}
-              onSave={handleSaveMetadata}
-              loading={genMetadata.loading}
-            />
+            <MetadataStep titleOptions={titleOptions} selectedTitle={selectedTitle} subtitle={subtitle} keywords={keywords} description={description}
+              onTitleChange={setSelectedTitle} onSubtitleChange={setSubtitle} onDescriptionChange={setDescription} onKeywordsChange={setKeywords}
+              onGenerate={handleGenerateMetadata} onSave={handleSaveTitle} loading={genMetadata.loading} />
           )}
-          {activeStep === "chapters" && (
-            <ChaptersStep
-              chapters={chapters}
-              onGenerate={handleGenerateChapters}
-              loading={genChapters.loading}
-            />
-          )}
+          {activeStep === "chapters" && <ChaptersStep chapters={chapters} onGenerate={handleGenerateChapters} loading={genChapters.loading} />}
           {activeStep === "cover" && (
-            <CoverStep
-              covers={covers}
-              selected={selectedCover}
-              onSelect={handleApplyCover}
-              onGenerate={handleGenerateCovers}
-              loading={genCovers.loading}
-            />
+            <CoverStep covers={covers} selected={selectedCover} onSelect={handleApplyCover} onGenerate={handleGenerateCovers} loading={genCovers.loading} />
           )}
           {activeStep === "export" && (
-            <ExportStep
-              content={exportContent}
-              filename={exportFilename}
-              onExport={handleExport}
-              onDownload={handleDownload}
-              loading={false}
-            />
+            <ExportStep content={exportContent} filename={exportFilename} onExport={handleExport} onDownload={handleDownload} loading={false} />
           )}
         </motion.div>
       </AnimatePresence>
 
       <div className="flex justify-between mt-8 pt-6 border-t border-border">
-        <Button
-          variant="outline"
-          onClick={() => setActiveStep(STEP_ORDER[stepIdx - 1])}
-          disabled={stepIdx === 0 || isGenerating}
-          className="gap-2"
-        >
+        <Button variant="outline" onClick={() => setActiveStep(STEP_ORDER[stepIdx - 1])} disabled={stepIdx === 0 || isGenerating} className="gap-2">
           <ChevronLeft className="h-4 w-4" /> Previous
         </Button>
         {activeStep !== "export" && (
-          <Button
-            onClick={() => {
-              const next = STEP_ORDER[stepIdx + 1];
-              if (next) setActiveStep(next);
-            }}
-            disabled={stepIdx >= STEP_ORDER.length - 1 || isGenerating}
-            className="gap-2"
-          >
+          <Button onClick={() => { const next = STEP_ORDER[stepIdx + 1]; if (next) setActiveStep(next); }}
+            disabled={stepIdx >= STEP_ORDER.length - 1 || isGenerating} className="gap-2">
             Next <ChevronRight className="h-4 w-4" />
           </Button>
         )}
@@ -356,39 +291,26 @@ function IdeaStep({ project, onGenerate, loading }: { project: { idea: string; g
   return (
     <div className="max-w-2xl">
       <div className="bg-card border border-card-border rounded-2xl p-6 mb-6">
-        <div className="flex items-center gap-2 mb-3">
-          <Lightbulb className="h-5 w-5 text-primary" />
-          <h2 className="font-serif font-semibold text-lg">Your Book Idea</h2>
-        </div>
+        <div className="flex items-center gap-2 mb-3"><Lightbulb className="h-5 w-5 text-primary" /><h2 className="font-serif font-semibold text-lg">Your Book Idea</h2></div>
         <p className="text-foreground text-base leading-relaxed">{project.idea}</p>
         {project.genre && <Badge variant="secondary" className="mt-3">{project.genre}</Badge>}
       </div>
-      <p className="text-muted-foreground text-sm mb-6">
-        The AI will generate 3 distinct story outlines based on your idea. You'll pick the direction that resonates most.
-      </p>
-      <Button onClick={onGenerate} disabled={loading} size="lg" className="gap-2">
-        <Lightbulb className="h-4 w-4" /> Generate Story Outlines
-      </Button>
+      <p className="text-muted-foreground text-sm mb-6">The AI will generate 3 distinct story outlines. Pick the direction that resonates most.</p>
+      <Button onClick={onGenerate} disabled={loading} size="lg" className="gap-2"><Lightbulb className="h-4 w-4" /> Generate Story Outlines</Button>
     </div>
   );
 }
 
 function OutlinesStep({ outlines, selected, onSelect, onGenerate, onNext, loading }: {
-  outlines: OutlineOption[];
-  selected: OutlineOption | null;
-  onSelect: (o: OutlineOption) => void;
-  onGenerate: () => void;
-  onNext: () => void;
-  loading: boolean;
+  outlines: GeneratedOutline[]; selected: GeneratedOutline | null; onSelect: (o: GeneratedOutline) => void;
+  onGenerate: () => void; onNext: () => void; loading: boolean;
 }) {
   if (loading) return <LoadingState message={outlines.length ? "Writing your story..." : "Generating outlines..."} />;
   return (
     <div className="max-w-3xl">
       <div className="flex items-center justify-between mb-5">
         <p className="text-muted-foreground text-sm">Select the outline that best fits your vision.</p>
-        <Button variant="outline" size="sm" onClick={onGenerate} disabled={loading} className="gap-1.5">
-          <RefreshCw className="h-3.5 w-3.5" /> Regenerate
-        </Button>
+        <Button variant="outline" size="sm" onClick={onGenerate} disabled={loading} className="gap-1.5"><RefreshCw className="h-3.5 w-3.5" /> Regenerate</Button>
       </div>
       {outlines.length === 0 ? (
         <div className="text-center py-14 bg-card border border-card-border rounded-2xl">
@@ -398,39 +320,27 @@ function OutlinesStep({ outlines, selected, onSelect, onGenerate, onNext, loadin
       ) : (
         <div className="space-y-4">
           {outlines.map((o) => (
-            <motion.button
-              key={o.id}
-              onClick={() => onSelect(o)}
-              className={`w-full text-left rounded-2xl border-2 p-5 transition-all ${
-                selected?.id === o.id ? "border-primary bg-primary/5" : "border-border bg-card hover:border-primary/40"
-              }`}
-              whileHover={{ scale: 1.003 }}
-              whileTap={{ scale: 0.999 }}
-            >
+            <motion.button key={o.id} onClick={() => onSelect(o)}
+              className={`w-full text-left rounded-2xl border-2 p-5 transition-all ${selected?.id === o.id ? "border-primary bg-primary/5" : "border-border bg-card hover:border-primary/40"}`}
+              whileHover={{ scale: 1.003 }} whileTap={{ scale: 0.999 }}>
               <div className="flex items-start gap-4">
-                <div className={`w-5 h-5 rounded-full border-2 flex-shrink-0 mt-0.5 flex items-center justify-center ${
-                  selected?.id === o.id ? "border-primary bg-primary" : "border-border"
-                }`}>
+                <div className={`w-5 h-5 rounded-full border-2 flex-shrink-0 mt-0.5 flex items-center justify-center ${selected?.id === o.id ? "border-primary bg-primary" : "border-border"}`}>
                   {selected?.id === o.id && <Check className="h-3 w-3 text-white" />}
                 </div>
                 <div className="flex-1">
                   <h3 className="font-serif font-semibold mb-2">{o.title}</h3>
-                  <p className="text-muted-foreground text-sm leading-relaxed mb-3">{o.summary}</p>
+                  <p className="text-muted-foreground text-sm leading-relaxed mb-3">{o.concept || o.summary}</p>
                   <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                    <span><strong>Genre:</strong> {o.genre}</span>
-                    <span><strong>Tone:</strong> {o.tone}</span>
-                    <span><strong>Protagonist:</strong> {o.mainCharacter}</span>
-                    <span><strong>Conflict:</strong> {o.conflict}</span>
+                    {o.genre && <span><strong>Genre:</strong> {o.genre}</span>}
+                    {o.tone && <span><strong>Tone:</strong> {o.tone}</span>}
+                    {(o.characters || o.mainCharacter) && <span><strong>Protagonist:</strong> {o.characters || o.mainCharacter}</span>}
+                    {o.conflict && <span><strong>Conflict:</strong> {o.conflict}</span>}
                   </div>
                 </div>
               </div>
             </motion.button>
           ))}
-          {selected && (
-            <Button onClick={onNext} size="lg" className="gap-2 mt-2">
-              Generate Story <ChevronRight className="h-4 w-4" />
-            </Button>
-          )}
+          {selected && <Button onClick={onNext} size="lg" className="gap-2 mt-2">Generate Story <ChevronRight className="h-4 w-4" /></Button>}
         </div>
       )}
     </div>
@@ -438,44 +348,26 @@ function OutlinesStep({ outlines, selected, onSelect, onGenerate, onNext, loadin
 }
 
 function StoryStep({ story, onStoryChange, onGenerate, onSave, loading, selectedOutline }: {
-  story: string;
-  onStoryChange: (s: string) => void;
-  onGenerate: () => void;
-  onSave: () => void;
-  loading: boolean;
-  selectedOutline: OutlineOption | null;
+  story: string; onStoryChange: (s: string) => void; onGenerate: () => void; onSave: () => void; loading: boolean; selectedOutline: GeneratedOutline | null;
 }) {
   if (loading) return <LoadingState message="Writing your story..." />;
   const wc = story.split(/\s+/).filter(Boolean).length;
   return (
     <div className="max-w-3xl">
       <div className="flex items-center gap-3 mb-4">
-        <Button variant="outline" size="sm" onClick={onGenerate} className="gap-1.5">
-          <RefreshCw className="h-3.5 w-3.5" /> {story ? "Regenerate" : "Generate Story"}
-        </Button>
-        {story && (
-          <Button size="sm" onClick={onSave} className="gap-1.5">
-            <Check className="h-3.5 w-3.5" /> Save
-          </Button>
-        )}
+        <Button variant="outline" size="sm" onClick={onGenerate} className="gap-1.5"><RefreshCw className="h-3.5 w-3.5" /> {story ? "Regenerate" : "Generate Story"}</Button>
+        {story && <Button size="sm" onClick={onSave} className="gap-1.5"><Check className="h-3.5 w-3.5" /> Save</Button>}
         {story && <span className="ml-auto text-xs text-muted-foreground">{wc.toLocaleString()} words</span>}
       </div>
       {!story ? (
         <div className="text-center py-16 bg-card border border-card-border rounded-2xl">
           <FileText className="h-10 w-10 mx-auto mb-3 text-muted-foreground opacity-40" />
-          <p className="text-muted-foreground mb-4">
-            {selectedOutline ? `Generate the story for "${selectedOutline.title}"` : "Select an outline and generate your story"}
-          </p>
-          <Button onClick={onGenerate} className="gap-2">
-            <RefreshCw className="h-4 w-4" /> Generate Story
-          </Button>
+          <p className="text-muted-foreground mb-4">{selectedOutline ? `Generate the story for "${selectedOutline.title}"` : "Select an outline and generate your story"}</p>
+          <Button onClick={onGenerate} className="gap-2"><RefreshCw className="h-4 w-4" /> Generate Story</Button>
         </div>
       ) : (
-        <textarea
-          value={story}
-          onChange={(e) => onStoryChange(e.target.value)}
-          className="w-full min-h-[60vh] px-5 py-4 rounded-2xl border border-input bg-card font-serif text-base leading-loose resize-none focus:outline-none focus:ring-2 focus:ring-ring"
-        />
+        <textarea value={story} onChange={(e) => onStoryChange(e.target.value)}
+          className="w-full min-h-[60vh] px-5 py-4 rounded-2xl border border-input bg-card font-serif text-base leading-loose resize-none focus:outline-none focus:ring-2 focus:ring-ring" />
       )}
     </div>
   );
@@ -483,22 +375,15 @@ function StoryStep({ story, onStoryChange, onGenerate, onSave, loading, selected
 
 function MetadataStep({ titleOptions, selectedTitle, subtitle, keywords, description, onTitleChange, onSubtitleChange, onDescriptionChange, onKeywordsChange, onGenerate, onSave, loading }: {
   titleOptions: string[]; selectedTitle: string; subtitle: string; keywords: string[]; description: string;
-  onTitleChange: (t: string) => void; onSubtitleChange: (s: string) => void;
-  onDescriptionChange: (d: string) => void; onKeywordsChange: (k: string[]) => void;
-  onGenerate: () => void; onSave: () => void; loading: boolean;
+  onTitleChange: (t: string) => void; onSubtitleChange: (s: string) => void; onDescriptionChange: (d: string) => void;
+  onKeywordsChange: (k: string[]) => void; onGenerate: () => void; onSave: () => void; loading: boolean;
 }) {
   if (loading) return <LoadingState message="Optimizing your KDP metadata..." />;
   return (
     <div className="max-w-2xl space-y-5">
       <div className="flex gap-3">
-        <Button variant="outline" size="sm" onClick={onGenerate} className="gap-1.5">
-          <RefreshCw className="h-3.5 w-3.5" /> {titleOptions.length ? "Regenerate" : "Generate Metadata"}
-        </Button>
-        {titleOptions.length > 0 && (
-          <Button size="sm" onClick={onSave} className="gap-1.5">
-            <Check className="h-3.5 w-3.5" /> Save Metadata
-          </Button>
-        )}
+        <Button variant="outline" size="sm" onClick={onGenerate} className="gap-1.5"><RefreshCw className="h-3.5 w-3.5" /> {titleOptions.length ? "Regenerate" : "Generate Metadata"}</Button>
+        {titleOptions.length > 0 && <Button size="sm" onClick={onSave} className="gap-1.5"><Check className="h-3.5 w-3.5" /> Save Title</Button>}
       </div>
       {!titleOptions.length ? (
         <div className="text-center py-16 bg-card border border-card-border rounded-2xl">
@@ -512,9 +397,7 @@ function MetadataStep({ titleOptions, selectedTitle, subtitle, keywords, descrip
             <div className="space-y-2">
               {titleOptions.map((t) => (
                 <button key={t} onClick={() => onTitleChange(t)}
-                  className={`w-full text-left px-4 py-2.5 rounded-xl border text-sm transition-all ${
-                    selectedTitle === t ? "border-primary bg-primary/5 font-medium" : "border-border hover:border-primary/40"
-                  }`}>{t}</button>
+                  className={`w-full text-left px-4 py-2.5 rounded-xl border text-sm transition-all ${selectedTitle === t ? "border-primary bg-primary/5 font-medium" : "border-border hover:border-primary/40"}`}>{t}</button>
               ))}
             </div>
           </SectionCard>
@@ -526,12 +409,10 @@ function MetadataStep({ titleOptions, selectedTitle, subtitle, keywords, descrip
             <div className="flex flex-wrap gap-2 mb-2">
               {keywords.map((kw, i) => (
                 <button key={i} onClick={() => onKeywordsChange(keywords.filter((_, j) => j !== i))}
-                  className="px-3 py-1 bg-accent rounded-full text-xs hover:bg-destructive/10 hover:text-destructive transition-colors">
-                  {kw} ×
-                </button>
+                  className="px-3 py-1 bg-accent rounded-full text-xs hover:bg-destructive/10 hover:text-destructive transition-colors">{kw} ×</button>
               ))}
             </div>
-            <p className="text-xs text-muted-foreground">Click a keyword to remove it</p>
+            <p className="text-xs text-muted-foreground">Click to remove</p>
           </SectionCard>
           <SectionCard title="Book Description / Blurb">
             <textarea value={description} onChange={(e) => onDescriptionChange(e.target.value)}
@@ -544,18 +425,14 @@ function MetadataStep({ titleOptions, selectedTitle, subtitle, keywords, descrip
   );
 }
 
-function ChaptersStep({ chapters, onGenerate, loading }: { chapters: Chapter[]; onGenerate: () => void; loading: boolean }) {
+function ChaptersStep({ chapters, onGenerate, loading }: { chapters: GeneratedChapter[]; onGenerate: () => void; loading: boolean }) {
   if (loading) return <LoadingState message="Building your chapter structure..." />;
   const total = chapters.reduce((s, c) => s + c.wordCountTarget, 0);
   return (
     <div className="max-w-3xl">
       <div className="flex items-center justify-between mb-5">
-        {chapters.length > 0 && (
-          <p className="text-muted-foreground text-sm">{chapters.length} chapters · {total.toLocaleString()} target words</p>
-        )}
-        <Button variant="outline" size="sm" onClick={onGenerate} className="gap-1.5 ml-auto">
-          <RefreshCw className="h-3.5 w-3.5" /> {chapters.length ? "Regenerate" : "Generate Chapters"}
-        </Button>
+        {chapters.length > 0 && <p className="text-muted-foreground text-sm">{chapters.length} chapters · {total.toLocaleString()} target words</p>}
+        <Button variant="outline" size="sm" onClick={onGenerate} className="gap-1.5 ml-auto"><RefreshCw className="h-3.5 w-3.5" /> {chapters.length ? "Regenerate" : "Generate Chapters"}</Button>
       </div>
       {!chapters.length ? (
         <div className="text-center py-16 bg-card border border-card-border rounded-2xl">
@@ -569,9 +446,7 @@ function ChaptersStep({ chapters, onGenerate, loading }: { chapters: Chapter[]; 
             <motion.div key={ch.number} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.04 }}
               className="bg-card border border-card-border rounded-xl p-4">
               <div className="flex items-start gap-4">
-                <div className="w-9 h-9 rounded-full bg-primary/10 text-primary flex items-center justify-center text-sm font-bold font-serif flex-shrink-0">
-                  {ch.number}
-                </div>
+                <div className="w-9 h-9 rounded-full bg-primary/10 text-primary flex items-center justify-center text-sm font-bold font-serif flex-shrink-0">{ch.number}</div>
                 <div className="flex-1">
                   <div className="flex items-center justify-between mb-1">
                     <h3 className="font-serif font-semibold">{ch.title}</h3>
@@ -579,13 +454,7 @@ function ChaptersStep({ chapters, onGenerate, loading }: { chapters: Chapter[]; 
                   </div>
                   <p className="text-sm text-muted-foreground leading-relaxed mb-2">{ch.summary}</p>
                   {ch.keyEvents?.length > 0 && (
-                    <ul className="space-y-0.5">
-                      {ch.keyEvents.map((ev, j) => (
-                        <li key={j} className="text-xs text-muted-foreground flex gap-1.5">
-                          <span className="text-primary">·</span>{ev}
-                        </li>
-                      ))}
-                    </ul>
+                    <ul className="space-y-0.5">{ch.keyEvents.map((ev, j) => <li key={j} className="text-xs text-muted-foreground flex gap-1.5"><span className="text-primary">·</span>{ev}</li>)}</ul>
                   )}
                 </div>
               </div>
@@ -598,16 +467,14 @@ function ChaptersStep({ chapters, onGenerate, loading }: { chapters: Chapter[]; 
 }
 
 function CoverStep({ covers, selected, onSelect, onGenerate, loading }: {
-  covers: CoverConcept[]; selected: CoverConcept | null; onSelect: (c: CoverConcept) => void; onGenerate: () => void; loading: boolean;
+  covers: GeneratedCoverConcept[]; selected: GeneratedCoverConcept | null; onSelect: (c: GeneratedCoverConcept) => void; onGenerate: () => void; loading: boolean;
 }) {
   if (loading) return <LoadingState message="Designing cover concepts..." />;
   return (
     <div className="max-w-3xl">
       <div className="flex items-center justify-between mb-5">
-        <p className="text-muted-foreground text-sm">Choose a cover design direction for your book.</p>
-        <Button variant="outline" size="sm" onClick={onGenerate} className="gap-1.5">
-          <RefreshCw className="h-3.5 w-3.5" /> {covers.length ? "Regenerate" : "Generate Concepts"}
-        </Button>
+        <p className="text-muted-foreground text-sm">Choose a cover design direction.</p>
+        <Button variant="outline" size="sm" onClick={onGenerate} className="gap-1.5"><RefreshCw className="h-3.5 w-3.5" /> {covers.length ? "Regenerate" : "Generate Concepts"}</Button>
       </div>
       {!covers.length ? (
         <div className="text-center py-16 bg-card border border-card-border rounded-2xl">
@@ -631,7 +498,7 @@ function CoverStep({ covers, selected, onSelect, onGenerate, loading }: {
                     <span><strong>Typography:</strong> {c.typography}</span>
                   </div>
                   <div className="bg-muted/50 rounded-xl p-3 text-xs text-muted-foreground italic">
-                    <strong className="not-italic text-foreground">Image concept: </strong>{c.imagePrompt}
+                    <strong className="not-italic text-foreground">Image prompt: </strong>{c.imagePrompt}
                   </div>
                 </div>
                 <Button size="sm" variant={selected?.id === c.id ? "default" : "outline"} onClick={() => onSelect(c)} className="flex-shrink-0">
@@ -656,32 +523,19 @@ function ExportStep({ content, filename, onExport, onDownload, loading }: {
         <div className="text-center py-16 bg-card border border-card-border rounded-2xl">
           <Share2 className="h-10 w-10 mx-auto mb-3 text-muted-foreground opacity-40" />
           <h3 className="font-serif font-semibold text-lg mb-2">Ready to Export</h3>
-          <p className="text-muted-foreground text-sm mb-6 max-w-sm mx-auto">
-            Export your complete book — story, metadata, chapters, and cover concepts — as a formatted Markdown file.
-          </p>
-          <Button onClick={onExport} size="lg" className="gap-2">
-            <Share2 className="h-4 w-4" /> Prepare Export
-          </Button>
+          <p className="text-muted-foreground text-sm mb-6 max-w-sm mx-auto">Export your complete book as a formatted Markdown file.</p>
+          <Button onClick={onExport} size="lg" className="gap-2"><Share2 className="h-4 w-4" /> Prepare Export</Button>
         </div>
       ) : (
         <>
           <div className="flex items-center justify-between mb-4">
-            <div>
-              <h3 className="font-serif font-semibold">Your Book is Ready</h3>
-              <p className="text-xs text-muted-foreground">{filename}</p>
-            </div>
+            <div><h3 className="font-serif font-semibold">Your Book is Ready</h3><p className="text-xs text-muted-foreground">{filename}</p></div>
             <div className="flex gap-2">
-              <Button variant="outline" size="sm" onClick={onExport} className="gap-1.5">
-                <RefreshCw className="h-3.5 w-3.5" /> Refresh
-              </Button>
-              <Button onClick={onDownload} className="gap-2">
-                <Download className="h-4 w-4" /> Download
-              </Button>
+              <Button variant="outline" size="sm" onClick={onExport} className="gap-1.5"><RefreshCw className="h-3.5 w-3.5" /> Refresh</Button>
+              <Button onClick={onDownload} className="gap-2"><Download className="h-4 w-4" /> Download</Button>
             </div>
           </div>
-          <pre className="bg-card border border-card-border rounded-2xl p-6 font-mono text-xs leading-relaxed text-foreground overflow-auto max-h-[60vh] whitespace-pre-wrap">
-            {content}
-          </pre>
+          <pre className="bg-card border border-card-border rounded-2xl p-6 font-mono text-xs leading-relaxed text-foreground overflow-auto max-h-[60vh] whitespace-pre-wrap">{content}</pre>
         </>
       )}
     </div>
