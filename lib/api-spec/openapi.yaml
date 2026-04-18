@@ -3,13 +3,17 @@ info:
   # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: KDP Book Creator API specification
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: projects
+    description: Book project management
+  - name: generate
+    description: AI generation endpoints
 paths:
   /healthz:
     get:
@@ -24,6 +28,234 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  /projects:
+    get:
+      operationId: listProjects
+      tags: [projects]
+      summary: List all book projects
+      responses:
+        "200":
+          description: List of projects
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Project"
+    post:
+      operationId: createProject
+      tags: [projects]
+      summary: Create a new book project
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateProjectBody"
+      responses:
+        "201":
+          description: Created project
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+
+  /projects/{id}:
+    get:
+      operationId: getProject
+      tags: [projects]
+      summary: Get a project by ID
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Project details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    patch:
+      operationId: updateProject
+      tags: [projects]
+      summary: Update a project
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProjectBody"
+      responses:
+        "200":
+          description: Updated project
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+    delete:
+      operationId: deleteProject
+      tags: [projects]
+      summary: Delete a project
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "204":
+          description: Deleted
+
+  /generate/outlines:
+    post:
+      operationId: generateOutlines
+      tags: [generate]
+      summary: Generate multiple story outlines from an idea
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenerateOutlinesBody"
+      responses:
+        "200":
+          description: Generated outlines
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenerateOutlinesResponse"
+
+  /generate/story:
+    post:
+      operationId: generateStory
+      tags: [generate]
+      summary: Generate full story content from a selected outline
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenerateStoryBody"
+      responses:
+        "200":
+          description: Generated story content
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenerateStoryResponse"
+
+  /generate/metadata:
+    post:
+      operationId: generateMetadata
+      tags: [generate]
+      summary: Generate KDP metadata (title, subtitle, keywords, description)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenerateMetadataBody"
+      responses:
+        "200":
+          description: Generated metadata
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenerateMetadataResponse"
+
+  /generate/cover:
+    post:
+      operationId: generateCoverConcepts
+      tags: [generate]
+      summary: Generate cover design concepts and image prompts
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenerateCoverBody"
+      responses:
+        "200":
+          description: Generated cover concepts
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenerateCoverResponse"
+
+  /generate/chapters:
+    post:
+      operationId: generateChapters
+      tags: [generate]
+      summary: Generate detailed chapter breakdown
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenerateChaptersBody"
+      responses:
+        "200":
+          description: Generated chapters
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenerateChaptersResponse"
+
+  /projects/{id}/export:
+    get:
+      operationId: exportProject
+      tags: [projects]
+      summary: Export project as structured text
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: format
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [txt, markdown]
+            default: markdown
+      responses:
+        "200":
+          description: Exported project content
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExportResponse"
+
+  /projects/stats:
+    get:
+      operationId: getProjectStats
+      tags: [projects]
+      summary: Get aggregate stats across all projects
+      responses:
+        "200":
+          description: Project statistics
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectStats"
+
 components:
   schemas:
     HealthStatus:
@@ -34,3 +266,327 @@ components:
       required:
         - status
 
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+      required:
+        - error
+
+    Project:
+      type: object
+      properties:
+        id:
+          type: integer
+        title:
+          type: ["string", "null"]
+        subtitle:
+          type: ["string", "null"]
+        idea:
+          type: string
+        genre:
+          type: ["string", "null"]
+        step:
+          type: string
+          enum: [idea, outlines, story, metadata, cover, chapters, export]
+        selectedOutline:
+          type: ["string", "null"]
+        story:
+          type: ["string", "null"]
+        keywords:
+          type: ["string", "null"]
+        description:
+          type: ["string", "null"]
+        coverPrompt:
+          type: ["string", "null"]
+        coverImageUrl:
+          type: ["string", "null"]
+        chapters:
+          type: ["string", "null"]
+        outlines:
+          type: ["string", "null"]
+        createdAt:
+          type: string
+        updatedAt:
+          type: string
+      required:
+        - id
+        - idea
+        - step
+        - createdAt
+        - updatedAt
+
+    CreateProjectBody:
+      type: object
+      properties:
+        idea:
+          type: string
+        genre:
+          type: ["string", "null"]
+      required:
+        - idea
+
+    UpdateProjectBody:
+      type: object
+      properties:
+        title:
+          type: ["string", "null"]
+        subtitle:
+          type: ["string", "null"]
+        idea:
+          type: ["string", "null"]
+        genre:
+          type: ["string", "null"]
+        step:
+          type: ["string", "null"]
+        selectedOutline:
+          type: ["string", "null"]
+        story:
+          type: ["string", "null"]
+        keywords:
+          type: ["string", "null"]
+        description:
+          type: ["string", "null"]
+        coverPrompt:
+          type: ["string", "null"]
+        coverImageUrl:
+          type: ["string", "null"]
+        chapters:
+          type: ["string", "null"]
+        outlines:
+          type: ["string", "null"]
+
+    GenerateOutlinesBody:
+      type: object
+      properties:
+        idea:
+          type: string
+        genre:
+          type: ["string", "null"]
+        projectId:
+          type: ["integer", "null"]
+      required:
+        - idea
+
+    GenerateOutlinesResponse:
+      type: object
+      properties:
+        outlines:
+          type: array
+          items:
+            $ref: "#/components/schemas/OutlineOption"
+      required:
+        - outlines
+
+    OutlineOption:
+      type: object
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        summary:
+          type: string
+        genre:
+          type: string
+        tone:
+          type: string
+        mainCharacter:
+          type: string
+        conflict:
+          type: string
+      required:
+        - id
+        - title
+        - summary
+        - genre
+        - tone
+        - mainCharacter
+        - conflict
+
+    GenerateStoryBody:
+      type: object
+      properties:
+        outline:
+          type: string
+        idea:
+          type: string
+        projectId:
+          type: ["integer", "null"]
+      required:
+        - outline
+        - idea
+
+    GenerateStoryResponse:
+      type: object
+      properties:
+        story:
+          type: string
+        wordCount:
+          type: integer
+      required:
+        - story
+        - wordCount
+
+    GenerateMetadataBody:
+      type: object
+      properties:
+        idea:
+          type: string
+        outline:
+          type: string
+        genre:
+          type: ["string", "null"]
+        projectId:
+          type: ["integer", "null"]
+      required:
+        - idea
+        - outline
+
+    GenerateMetadataResponse:
+      type: object
+      properties:
+        titles:
+          type: array
+          items:
+            type: string
+        subtitle:
+          type: string
+        keywords:
+          type: array
+          items:
+            type: string
+        description:
+          type: string
+      required:
+        - titles
+        - subtitle
+        - keywords
+        - description
+
+    GenerateCoverBody:
+      type: object
+      properties:
+        title:
+          type: string
+        genre:
+          type: ["string", "null"]
+        outline:
+          type: string
+        projectId:
+          type: ["integer", "null"]
+      required:
+        - title
+        - outline
+
+    GenerateCoverResponse:
+      type: object
+      properties:
+        concepts:
+          type: array
+          items:
+            $ref: "#/components/schemas/CoverConcept"
+      required:
+        - concepts
+
+    CoverConcept:
+      type: object
+      properties:
+        id:
+          type: string
+        style:
+          type: string
+        description:
+          type: string
+        imagePrompt:
+          type: string
+        colorPalette:
+          type: string
+        typography:
+          type: string
+      required:
+        - id
+        - style
+        - description
+        - imagePrompt
+        - colorPalette
+        - typography
+
+    GenerateChaptersBody:
+      type: object
+      properties:
+        outline:
+          type: string
+        idea:
+          type: string
+        chapterCount:
+          type: integer
+        projectId:
+          type: ["integer", "null"]
+      required:
+        - outline
+        - idea
+
+    GenerateChaptersResponse:
+      type: object
+      properties:
+        chapters:
+          type: array
+          items:
+            $ref: "#/components/schemas/Chapter"
+      required:
+        - chapters
+
+    Chapter:
+      type: object
+      properties:
+        number:
+          type: integer
+        title:
+          type: string
+        summary:
+          type: string
+        keyEvents:
+          type: array
+          items:
+            type: string
+        wordCountTarget:
+          type: integer
+      required:
+        - number
+        - title
+        - summary
+        - keyEvents
+        - wordCountTarget
+
+    ExportResponse:
+      type: object
+      properties:
+        content:
+          type: string
+        format:
+          type: string
+        filename:
+          type: string
+      required:
+        - content
+        - format
+        - filename
+
+    ProjectStats:
+      type: object
+      properties:
+        totalProjects:
+          type: integer
+        completedProjects:
+          type: integer
+        inProgressProjects:
+          type: integer
+        totalWords:
+          type: integer
+      required:
+        - totalProjects
+        - completedProjects
+        - inProgressProjects
+        - totalWords

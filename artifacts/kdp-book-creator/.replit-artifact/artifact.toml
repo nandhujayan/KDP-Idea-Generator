@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/"
+title = "KDP Book Creator"
+version = "1.0.0"
+id = "artifacts/kdp-book-creator"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 24913
+
+[services.development]
+run = "pnpm --filter @workspace/kdp-book-creator run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/kdp-book-creator", "run", "build" ]
+publicDir = "artifacts/kdp-book-creator/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "24913"
+BASE_PATH = "/"
