@@ -75,7 +75,7 @@ export const projectService = {
       update: { content, wordCount },
       create: { projectId, content, wordCount },
     });
-    await prisma.project.update({ where: { id: projectId }, data: { step: "story", updatedAt: new Date() } });
+    await prisma.project.update({ where: { id: projectId }, data: { step: "story_generated", updatedAt: new Date() } });
     return story;
   },
 

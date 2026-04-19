@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import { generateOutlines, type StoryOutline } from "../ai/outlineGenerator.js";
-import { generateJson, generateText } from "../ai/openai.js";
+import { generateStory } from "../ai/storyGenerator.js";
+import { generateJson } from "../ai/openai.js";
 import { projectService } from "../services/project.service.js";
 
 // ─── Outline Generation ──────────────────────────────────────────────────────
@@ -53,36 +54,52 @@ export async function handleGenerateOutlines(req: Request, res: Response): Promi
 // ─── Story Generation ─────────────────────────────────────────────────────────
 
 export async function handleGenerateStory(req: Request, res: Response): Promise<void> {
-  const { outline, idea, projectId } = req.body as {
-    outline?: string;
-    idea?: string;
+  const { projectId, outlineId } = req.body as {
     projectId?: string;
+    outlineId?: string;
   };
 
-  if (!outline || !idea) {
-    res.status(400).json({ error: "outline and idea are required" });
+  if (!projectId || !projectId.trim()) {
+    res.status(400).json({ error: "projectId is required" });
+    return;
+  }
+
+  if (!outlineId || !outlineId.trim()) {
+    res.status(400).json({ error: "outlineId is required" });
     return;
   }
 
   try {
-    const prompt = `You are a professional novelist. Write a complete short story.
+    // Step 1-4: Fetch outline from DB, build prompt, call OpenAI, receive story
+    const generated = await generateStory({ projectId, outlineId });
 
-Original Idea: "${idea}"
-Story Outline: ${outline}
+    // Step 5: Save story to Story table; Step 6: update step to "story_generated"
+    await projectService.upsertStory(projectId, generated.content);
 
-Write a compelling story of 1,500-2,500 words. Include an engaging hook, well-developed characters, rising tension, a satisfying climax and resolution. Write in a literary style suitable for Amazon KDP. Do NOT include a title heading.`;
-
-    const story = await generateText(prompt);
-    const wordCount = story.split(/\s+/).filter(Boolean).length;
-
-    if (projectId) {
-      await projectService.upsertStory(projectId, story);
-    }
-
-    res.json({ story, wordCount });
+    // Step 7-10: Return generated story
+    res.json({
+      projectId,
+      story: generated.content,
+      wordCount: generated.wordCount,
+      outlineTitle: generated.outlineTitle,
+    });
   } catch (err) {
     req.log.error({ err }, "Failed to generate story");
-    res.status(500).json({ error: "Failed to generate story" });
+
+    const message = err instanceof Error ? err.message : "Failed to generate story";
+
+    // Distinguish missing outline (client error) from AI/DB failures (server error)
+    if (message.startsWith("Outline not found") || message.startsWith("Outline ")) {
+      res.status(404).json({ error: message });
+      return;
+    }
+
+    if (message.includes("empty story")) {
+      res.status(502).json({ error: message });
+      return;
+    }
+
+    res.status(500).json({ error: "Failed to generate story. Please try again." });
   }
 }
 
